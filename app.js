@@ -1951,6 +1951,16 @@
   function saveMedLog(l) {
     try { localStorage.setItem(MED_LOG_KEY, JSON.stringify(l)); }
     catch (e) { alert("저장 실패: " + e.message); }
+    syncMedState();
+  }
+  // 서비스워커가 알림 올 때 "오늘 이미 먹었는지" 알 수 있게 캐시에 적어둔다
+  function syncMedState() {
+    if (!("caches" in window)) return;
+    var t = todayStr();
+    var taken = medLog.some(function (r) { return r.date === t; });
+    caches.open("med-state").then(function (c) {
+      return c.put("./__med_taken", new Response(taken ? t : "", { headers: { "Content-Type": "text/plain" } }));
+    }).catch(function () {});
   }
   var medLog = loadMedLog();
   function medOn(ds) { return medLog.find(function (r) { return r.date === ds; }) || null; }
@@ -2098,6 +2108,73 @@
     renderMedToday();
     renderMedStats();
     renderMedCalendar();
+    syncMedState();
+  }
+
+  // ---------- 아침 알림 (웹 푸시) ----------
+  // 사무실 PC의 med_push/send_med_push.py가 이 공개키에 맞는 비밀키로 매일 08:30에 보낸다.
+  var MED_VAPID_PUBLIC = "BNWzt911_V8HK4n06f3hyDh_Q93nK4p0SQ_bAhbmY0e8aEOQ_mpNEgz0VPV8k80qaeP6SazsDHfib0NS403INIc";
+  function b64urlToBytes(s) {
+    var pad = "=".repeat((4 - s.length % 4) % 4);
+    var raw = atob((s + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function pushSupported() {
+    return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  }
+  function showPushCode(sub) {
+    document.getElementById("medPushCode").value = JSON.stringify(sub);
+    document.getElementById("medPushCodeWrap").style.display = "";
+  }
+  function renderPushState() {
+    var st = document.getElementById("medPushState");
+    var btn = document.getElementById("medPushBtn");
+    if (!pushSupported()) { st.textContent = "이 브라우저는 알림을 지원하지 않아요 (크롬으로 설치한 앱에서 열어주세요)"; btn.style.display = "none"; return; }
+    if (Notification.permission === "denied") { st.textContent = "알림이 차단돼 있어요 — 폰 설정 > 앱 > 알림에서 허용해주세요"; return; }
+    navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+      if (sub) {
+        st.textContent = "✅ 알림 켜짐 — 매일 08:30에 와요 (이미 먹은 날은 조용히 넘어가요)";
+        btn.textContent = "코드 다시 보기";
+      } else {
+        st.textContent = "알림이 꺼져 있어요";
+        btn.textContent = "🔔 알림 켜기";
+      }
+    }).catch(function () {});
+  }
+  document.getElementById("medPushBtn").addEventListener("click", function () {
+    if (!pushSupported()) return;
+    Notification.requestPermission().then(function (perm) {
+      if (perm !== "granted") { renderPushState(); throw new Error("알림 권한이 허용되지 않았어요"); }
+      return navigator.serviceWorker.ready;
+    }).then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (sub) {
+        return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(MED_VAPID_PUBLIC) });
+      });
+    }).then(function (sub) {
+      showPushCode(sub);
+      renderPushState();
+    }).catch(function (e) { showToast(e.message || "알림 설정 실패"); });
+  });
+  document.getElementById("medPushCopy").addEventListener("click", function () {
+    var ta = document.getElementById("medPushCode");
+    (navigator.clipboard ? navigator.clipboard.writeText(ta.value) : Promise.reject())
+      .then(function () { showToast("복사했어요 — 클아한테 붙여넣어 주세요"); })
+      .catch(function () { ta.select(); document.execCommand("copy"); showToast("복사했어요"); });
+  });
+  renderPushState();
+
+  // 알림을 눌러서 열렸을 때: ?tab=med (&med=take 이면 오늘 복용 체크)
+  var medQuery = new URLSearchParams(location.search);
+  var medOpenTab = medQuery.get("tab") === "med";
+  if (medQuery.get("med") === "take" && !medOn(todayStr())) {
+    medLog.push({ id: uid(), date: todayStr(), time: nowHM(), createdAt: new Date().toISOString() });
+    saveMedLog(medLog);
+    setTimeout(function () { showToast("💊 오늘 복용 체크 완료!"); }, 300);
+  }
+  if (medQuery.has("tab") || medQuery.has("med")) {
+    history.replaceState(null, "", location.pathname); // 새로고침 때 다시 체크되지 않게
   }
   // 앱을 켜둔 채 날짜·시간이 바뀌어도 다시 열면 갱신
   document.addEventListener("visibilitychange", function () {
@@ -2240,6 +2317,7 @@
     var st = localStorage.getItem("activeTab_v1");
     if (VALID_TABS.indexOf(st) !== -1) savedTab = st;
   } catch (e) {}
+  if (medOpenTab) savedTab = "med";
   switchTab(savedTab);
   checkSharedImage();
 

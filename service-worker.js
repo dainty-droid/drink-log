@@ -4,7 +4,7 @@
 // 2026-11-14: 통신이 약하면 fetch가 한참 매달려 있다 실패하므로, 3초 안에 응답이 없으면 캐시로 먼저 연다.
 // (주의: 이 파일은 PowerShell Get-Content/Set-Content로 고치지 말 것 - 한글 주석이 깨지면서
 //  줄바꿈이 사라져 cache.addAll 줄이 주석에 먹혀 오프라인 캐시가 비는 사고가 있었음)
-var CACHE_NAME = "drinklog-v27";
+var CACHE_NAME = "drinklog-v28";
 var SHARE_CACHE = "share-inbox";
 var NET_TIMEOUT_MS = 3000;
 var ASSETS = [
@@ -30,7 +30,7 @@ self.addEventListener("activate", function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(
-        keys.filter(function (k) { return k !== CACHE_NAME && k !== SHARE_CACHE; })
+        keys.filter(function (k) { return k !== CACHE_NAME && k !== SHARE_CACHE && k !== MED_CACHE; })
             .map(function (k) { return caches.delete(k); })
       );
     })
@@ -68,6 +68,54 @@ function handleShare(req) {
     return Response.redirect("./index.html?shared=err", 303);
   });
 }
+
+// 2026-12-02: 약 알림 푸시. 사무실 PC(med_push/send_med_push.py)가 매일 08:30에 보낸다.
+// 앱이 오늘 복용 체크를 하면 med-state 캐시에 날짜를 적어두고, 이미 먹은 날은 조용히 넘긴다.
+var MED_CACHE = "med-state";
+function swToday() {
+  var d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function medTakenToday() {
+  return caches.open(MED_CACHE).then(function (c) { return c.match("./__med_taken"); })
+    .then(function (r) { return r ? r.text() : ""; })
+    .then(function (t) { return t === swToday(); })
+    .catch(function () { return false; });
+}
+self.addEventListener("push", function (event) {
+  var data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) {}
+  event.waitUntil(medTakenToday().then(function (taken) {
+    if (taken) {
+      // 크롬은 푸시를 받으면 알림을 꼭 띄워야 해서, 조용히 띄우고 바로 닫는다
+      return self.registration.showNotification("✅ 오늘 약은 이미 먹었어요", { tag: "med", silent: true })
+        .then(function () { return self.registration.getNotifications({ tag: "med" }); })
+        .then(function (ns) { ns.forEach(function (n) { n.close(); }); });
+    }
+    return self.registration.showNotification(data.title || "💊 약 먹을 시간이에요", {
+      body: data.body || "먹었으면 '먹었어'를 눌러주세요",
+      tag: "med",
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [300, 150, 300, 150, 300],
+      icon: "./icon-192.png",
+      badge: "./icon-192.png",
+      actions: [{ action: "take", title: "💊 먹었어" }]
+    });
+  }));
+});
+self.addEventListener("notificationclick", function (event) {
+  event.notification.close();
+  var url = new URL("./index.html?tab=med" + (event.action === "take" ? "&med=take" : ""), self.location.href).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].url.indexOf(self.registration.scope) === 0 && "navigate" in list[i]) {
+        return list[i].navigate(url).then(function (c) { return c && c.focus(); });
+      }
+    }
+    return self.clients.openWindow(url);
+  }));
+});
 
 self.addEventListener("fetch", function (event) {
   var req = event.request;
