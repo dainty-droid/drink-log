@@ -1940,6 +1940,170 @@
     renderWtLogList();
   }
 
+  // ========== 약 복용 체크 (2026-12-02) ==========
+  // 하루 1회 복용. 기록: [{id, date:"YYYY-MM-DD", time:"HH:MM", createdAt}]
+  var MED_LOG_KEY = "medLog_v1";
+  var MED_REMIND_HM = "08:30"; // 이 시각 이후 안 먹었으면 안내 배너
+  function loadMedLog() {
+    try { var a = JSON.parse(localStorage.getItem(MED_LOG_KEY) || "[]"); return Array.isArray(a) ? a : []; }
+    catch (e) { return []; }
+  }
+  function saveMedLog(l) {
+    try { localStorage.setItem(MED_LOG_KEY, JSON.stringify(l)); }
+    catch (e) { alert("저장 실패: " + e.message); }
+  }
+  var medLog = loadMedLog();
+  function medOn(ds) { return medLog.find(function (r) { return r.date === ds; }) || null; }
+  function nowHM() {
+    var d = new Date();
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+  function medFirstDate() {
+    return medLog.reduce(function (m, r) { return (!m || r.date < m) ? r.date : m; }, "");
+  }
+  function medToggle(ds) {
+    var r = medOn(ds);
+    if (r) {
+      if (!confirm(dateLabel(ds) + " 복용 기록을 취소할까요?")) return;
+      medLog = medLog.filter(function (x) { return x.id !== r.id; });
+      saveMedLog(medLog);
+      showToast("복용 기록을 취소했습니다");
+    } else {
+      var isToday = ds === todayStr();
+      if (!isToday && !confirm(dateLabel(ds) + "에 먹은 걸로 기록할까요?")) return;
+      medLog.push({ id: uid(), date: ds, time: isToday ? nowHM() : "", createdAt: new Date().toISOString() });
+      saveMedLog(medLog);
+      showToast(isToday ? "💊 오늘 복용 체크 완료!" : dateLabel(ds) + " 복용으로 기록했습니다");
+    }
+    renderMedAll();
+  }
+
+  function renderMedToday() {
+    var todayS = todayStr();
+    var r = medOn(todayS);
+    var st = document.getElementById("medStatus");
+    var btn = document.getElementById("medTakeBtn");
+    document.getElementById("medTodayLabel").textContent = "오늘 " + dateLabel(todayS);
+    if (r) {
+      st.textContent = "✅ 먹었어요";
+      st.className = "med-status done";
+      document.getElementById("medSub").textContent = r.time ? r.time + "에 체크" : "";
+      btn.textContent = "잘못 눌렀으면 취소";
+      btn.classList.add("done");
+    } else {
+      st.textContent = "아직 안 먹었어요";
+      st.className = "med-status todo";
+      document.getElementById("medSub").textContent = "매일 " + MED_REMIND_HM;
+      btn.textContent = "💊 약 먹었어";
+      btn.classList.remove("done");
+    }
+    document.getElementById("medLateBanner").classList.toggle("show", !r && nowHM() >= MED_REMIND_HM);
+  }
+  document.getElementById("medTakeBtn").addEventListener("click", function () { medToggle(todayStr()); });
+
+  function renderMedStats() {
+    // 연속 복용: 오늘 먹었으면 오늘부터, 아직이면 어제부터 거꾸로 센다
+    var d = new Date();
+    if (!medOn(todayStr())) d = addDays(d, -1);
+    var n = 0;
+    while (medOn(fmtDate(d))) { n++; d = addDays(d, -1); }
+    document.getElementById("medStreak").textContent = n + "일";
+    // 이번 달 복용률: 이번 달 1일(또는 첫 기록일)부터 오늘까지
+    var todayS = todayStr();
+    var first = medFirstDate();
+    var start = todayS.slice(0, 8) + "01";
+    if (first && first > start) start = first;
+    var rateEl = document.getElementById("medMonthRate");
+    if (!first || start > todayS) { rateEl.textContent = "-"; return; }
+    var total = daysBetween(parseDate(start), parseDate(todayS)) + 1;
+    var taken = medLog.filter(function (r) { return r.date >= start && r.date <= todayS; }).length;
+    if (!medOn(todayS)) total -= 1; // 오늘은 아직 안 먹었어도 빠진 날로 안 침
+    rateEl.textContent = total > 0 ? Math.round(taken / total * 100) + "%" : "-";
+  }
+
+  var medCalCursor = new Date();
+  var medPicked = "";
+  function renderMedCalendar() {
+    fillDowRow(document.getElementById("medCalDow"));
+    var y = medCalCursor.getFullYear(), m = medCalCursor.getMonth();
+    document.getElementById("medCalTitle").textContent = y + "년 " + (m + 1) + "월";
+    var startOffset = new Date(y, m, 1).getDay();
+    var daysInMonth = new Date(y, m + 1, 0).getDate();
+    var todayS = todayStr();
+    var first = medFirstDate();
+    var grid = document.getElementById("medCalGrid");
+    grid.innerHTML = "";
+    for (var i = 0; i < startOffset; i++) {
+      var pad = document.createElement("div");
+      pad.className = "cal-day empty";
+      grid.appendChild(pad);
+    }
+    for (var d = 1; d <= daysInMonth; d++) {
+      var dateStr = y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+      var cell = document.createElement("div");
+      cell.className = "cal-day";
+      cell.dataset.date = dateStr;
+      if (dateStr === todayS) cell.classList.add("today");
+      if (dateStr === medPicked) cell.classList.add("picked");
+      var num = document.createElement("div");
+      num.textContent = d;
+      cell.appendChild(num);
+      var mark = null;
+      if (medOn(dateStr)) {
+        cell.classList.add("med-yes");
+        mark = ["yes", "💊"];
+      } else if (first && dateStr >= first && dateStr < todayS) {
+        // 첫 기록 이후 지난 날 중 체크 안 된 날
+        cell.classList.add("med-no");
+        mark = ["no", "✕"];
+      }
+      if (mark) {
+        var mk = document.createElement("div");
+        mk.className = "med-mark " + mark[0];
+        mk.textContent = mark[1];
+        cell.appendChild(mk);
+      }
+      cell.addEventListener("click", function () { pickMedDate(this.dataset.date); });
+      grid.appendChild(cell);
+    }
+  }
+  function pickMedDate(dateStr) {
+    medPicked = dateStr;
+    renderMedCalendar();
+    var r = medOn(dateStr);
+    var btn = document.getElementById("medPickedBtn");
+    if (dateStr > todayStr()) {
+      showCalInfo("medCalInfo", dateStr, [["아직 안 온 날", ""]]);
+      btn.style.display = "none";
+      return;
+    }
+    showCalInfo("medCalInfo", dateStr, [r ? ["💊 복용", r.time ? "(" + r.time + " 체크)" : "(나중에 기록)"] : ["기록 없음", ""]]);
+    btn.textContent = r ? "이 날 복용 기록 취소" : "💊 이 날 먹은 걸로 체크";
+    btn.classList.toggle("on", !!r);
+    btn.style.display = "";
+  }
+  document.getElementById("medPickedBtn").addEventListener("click", function () {
+    if (medPicked) { medToggle(medPicked); pickMedDate(medPicked); }
+  });
+  document.getElementById("medPrevMonth").addEventListener("click", function () {
+    medCalCursor = new Date(medCalCursor.getFullYear(), medCalCursor.getMonth() - 1, 1);
+    renderMedCalendar();
+  });
+  document.getElementById("medNextMonth").addEventListener("click", function () {
+    medCalCursor = new Date(medCalCursor.getFullYear(), medCalCursor.getMonth() + 1, 1);
+    renderMedCalendar();
+  });
+
+  function renderMedAll() {
+    renderMedToday();
+    renderMedStats();
+    renderMedCalendar();
+  }
+  // 앱을 켜둔 채 날짜·시간이 바뀌어도 다시 열면 갱신
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") renderMedAll();
+  });
+
   // ========== 전체 백업 (세 탭을 한 파일로) ==========
   var LAST_BACKUP_KEY = "lastFullBackupAt_v1";
   var BACKUP_REMIND_DAYS = 7;
@@ -1983,7 +2147,8 @@
       exportedAt: new Date().toISOString(),
       drink: log,
       exercise: { goal: loadExGoal(), goalHist: loadGoalHist(), targetHist: loadTargetHist(), rest: exRest, log: exLog },
-      weight: wtLog
+      weight: wtLog,
+      med: medLog
     };
     var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     var url = URL.createObjectURL(blob);
@@ -2028,9 +2193,17 @@
         }
         wtLog = mergeById(wtLog, d.weight || []);
         saveWtLog(wtLog);
+        if (Array.isArray(d.med)) {
+          // 같은 날짜는 하나만 남김 (가져온 쪽 우선)
+          var medByDate = {};
+          medLog.concat(d.med).forEach(function (r) { if (r && r.date) medByDate[r.date] = r; });
+          medLog = Object.values(medByDate);
+          saveMedLog(medLog);
+        }
         renderAll();
         renderExAll();
         renderWtAll();
+        renderMedAll();
         showToast("전체 백업을 가져왔습니다");
       } catch (err) {
         alert("가져오기 실패: " + err.message);
@@ -2045,7 +2218,7 @@
   // ---------- 탭 전환 ----------
   var tabButtons = document.querySelectorAll(".tab-btn");
   var tabPanels = document.querySelectorAll(".tab-panel");
-  var VALID_TABS = ["drink", "exercise", "weight"];
+  var VALID_TABS = ["drink", "exercise", "weight", "med"];
   function switchTab(tab) {
     tabButtons.forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
     tabPanels.forEach(function (p) { p.classList.toggle("active", p.id === "tab-" + tab); });
@@ -2060,6 +2233,7 @@
   renderExCalendarHeader();
   renderExAll();
   renderWtAll();
+  renderMedAll();
 
   var savedTab = "drink";
   try {

@@ -295,6 +295,21 @@
   .trend-chart-wrap { margin-top: 4px; }
   .trend-minmax { font-size: 0.72em; color: var(--muted); margin-top: 4px; text-align: right; }
 
+  /* 약 */
+  .med-today { text-align: center; padding: 6px 0 4px; }
+  .med-status { font-size: 1.6em; font-weight: 800; margin-top: 4px; }
+  .med-status.done { color: var(--ok); }
+  .med-status.todo { color: var(--lunch); }
+  .med-sub { font-size: 0.82em; color: var(--muted); margin-top: 4px; min-height: 1.2em; }
+  .med-btn { width: 100%; margin-top: 12px; padding: 18px; border: none; border-radius: 14px;
+    background: var(--ok); color: #06240f; font-weight: 800; font-size: 1.2em; cursor: pointer; }
+  .med-btn.done { background: var(--card2); color: var(--muted); border: 1px dashed var(--line); font-size: 0.95em; padding: 12px; }
+  .cal-day.med-yes { box-shadow: inset 0 0 0 2px var(--ok); background: rgba(63,185,80,0.18); }
+  .cal-day.med-no { box-shadow: inset 0 0 0 2px var(--warn); background: rgba(229,72,77,0.12); }
+  .med-mark { font-size: 0.62em; font-weight: 800; margin-top: 2px; }
+  .med-mark.yes { color: var(--ok); }
+  .med-mark.no { color: #ff9898; }
+
   /* 전체 백업 */
   .backup-banner {
     display: none; align-items: center; justify-content: space-between; gap: 10px;
@@ -318,6 +333,7 @@
     <button class="tab-btn active" data-tab="drink" type="button">🍶 금주</button>
     <button class="tab-btn" data-tab="exercise" type="button">💪 운동</button>
     <button class="tab-btn" data-tab="weight" type="button">⚖️ 체중</button>
+    <button class="tab-btn" data-tab="med" type="button">💊 약</button>
   </div>
 </header>
 
@@ -678,8 +694,52 @@
 
 </section>
 
+<!-- 2026-12-02: 약 복용 체크 -->
+<section id="tab-med" class="tab-panel">
+
 <div class="card">
-  <h2>📦 전체 백업 (금주 + 운동 + 체중)</h2>
+  <div class="med-today">
+    <div class="week-label" id="medTodayLabel">오늘</div>
+    <div class="med-status" id="medStatus">-</div>
+    <div class="med-sub" id="medSub"></div>
+  </div>
+  <div class="banner banner-yellow" id="medLateBanner">⏰ 8시 반 지났어요 — 약 드셨나요?</div>
+  <button type="button" class="med-btn" id="medTakeBtn">💊 약 먹었어</button>
+</div>
+
+<div class="card">
+  <div class="streaks">
+    <div class="streak">
+      <div class="num any" id="medStreak">-</div>
+      <div class="lbl">연속 복용</div>
+    </div>
+    <div class="streak">
+      <div class="num" id="medMonthRate">-</div>
+      <div class="lbl">이번 달 복용률</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="cal-head">
+    <button id="medPrevMonth" type="button">◀</button>
+    <div class="cal-title" id="medCalTitle"></div>
+    <button id="medNextMonth" type="button">▶</button>
+  </div>
+  <div class="cal-info" id="medCalInfo"></div>
+  <div class="cal-grid" id="medCalDow"></div>
+  <div class="cal-grid" id="medCalGrid"></div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--ok)"></i>복용</span>
+    <span><i class="dot" style="background:var(--warn)"></i>안 먹음</span>
+  </div>
+  <button type="button" class="rest-btn" id="medPickedBtn" style="display:none;"></button>
+</div>
+
+</section>
+
+<div class="card">
+  <h2>📦 전체 백업 (금주 + 운동 + 체중 + 약)</h2>
   <div class="backup-last" id="backupLast"></div>
   <div class="io-row">
     <button class="secondary" type="button" id="allExportBtn">📤 전체 내보내기</button>
