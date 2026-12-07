@@ -232,10 +232,10 @@
   .toast.show { opacity: 1; }
 
   /* 탭 */
-  .tabbar { display: flex; gap: 8px; margin-top: 10px; }
+  .tabbar { display: flex; gap: 5px; margin-top: 10px; }
   .tab-btn {
     flex: 1; background: var(--card2); border: none; color: var(--muted);
-    border-radius: 10px; padding: 10px; font-size: 0.9em; font-weight: 700;
+    border-radius: 10px; padding: 10px 0; font-size: 0.8em; font-weight: 700; white-space: nowrap;
   }
   .tab-btn.active { color: var(--text); background: #1c2c3a; box-shadow: inset 0 0 0 2px var(--appointment); }
   .tab-panel { display: none; }
@@ -310,6 +310,26 @@
   .med-mark.yes { color: var(--ok); }
   .med-mark.no { color: #ff9898; }
 
+  /* 걱정 노트 */
+  .wr-seg button { white-space: nowrap; padding: 8px 2px; }
+  .wr-range { width: 100%; accent-color: var(--appointment); }
+  .wr-item { border-bottom: 1px solid var(--line); }
+  .wr-item:last-child { border-bottom: none; }
+  .wr-head { display: block; width: 100%; background: none; border: none; color: var(--text);
+    text-align: left; padding: 10px 0; font-family: inherit; font-size: 1em; }
+  .wr-meta { font-size: 0.74em; color: var(--muted); margin-bottom: 3px; }
+  .wr-text { font-size: 0.92em; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+  .wr-text.locked { color: var(--muted); }
+  .wr-detail { padding: 0 0 12px; }
+  .wr-h { font-weight: 800; font-size: 0.88em; margin: 12px 0 8px; }
+  .wr-note { font-size: 0.82em; color: var(--muted); margin: 8px 0 10px; }
+  .wr-wide { width: 100%; margin: 4px 0 10px; }
+  .wr-del { display: block; margin: 14px auto 0; background: none; border: none; color: var(--muted);
+    font-size: 0.78em; text-decoration: underline; }
+  .wr-stats { grid-template-columns: 1fr 1fr; margin: 4px 0 12px; }
+  .field input[type="time"] { background: var(--card2); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 8px; font-family: inherit; color-scheme: dark; }
+
   /* 전체 백업 */
   .backup-banner {
     display: none; align-items: center; justify-content: space-between; gap: 10px;
@@ -334,6 +354,7 @@
     <button class="tab-btn" data-tab="exercise" type="button">💪 운동</button>
     <button class="tab-btn" data-tab="weight" type="button">⚖️ 체중</button>
     <button class="tab-btn" data-tab="med" type="button">💊 약</button>
+    <button class="tab-btn" data-tab="worry" type="button">💭 걱정</button>
   </div>
 </header>
 
@@ -749,8 +770,48 @@
 
 </section>
 
+<!-- 2026-12-07: 걱정 노트 -->
+<section id="tab-worry" class="tab-panel">
+
 <div class="card">
-  <h2>📦 전체 백업 (금주 + 운동 + 체중 + 약)</h2>
+  <h2>💭 걱정 맡기기</h2>
+  <div class="field">
+    <textarea id="worryText" rows="3" placeholder="무슨 걱정이야? 한 줄이면 돼"></textarea>
+  </div>
+  <div id="worryCats"></div>
+  <div class="field" id="worryTripField" style="display:none;">
+    <input type="text" id="worryTrip" placeholder="어느 여행? (예: 미야코지마)">
+  </div>
+  <div class="field">
+    <label>불안 정도 <b id="worryAnxVal"></b> / 10</label>
+    <input type="range" class="wr-range" id="worryAnx" min="0" max="10" step="1" value="5">
+  </div>
+  <div class="field">
+    <label>실제로 일어날 것 같은 확률 <b id="worryProbVal"></b></label>
+    <input type="range" class="wr-range" id="worryProb" min="0" max="100" step="5" value="50">
+  </div>
+  <button type="button" class="primary" id="worryAddBtn">맡기고 내려놓기</button>
+</div>
+
+<div class="card">
+  <div class="banner banner-yellow" id="worryDueBanner" style="margin:0 0 10px;">⏳ 걱정 시간이에요 - 15분만 들여다보고 끝내기</div>
+  <div class="field">
+    <label>하루 걱정 시간</label>
+    <input type="time" id="worryTime">
+  </div>
+  <div id="worryFilter"></div>
+  <div id="worryList"></div>
+</div>
+
+<div class="card">
+  <h2>📊 걱정은 얼마나 맞았나</h2>
+  <div id="worryStats"></div>
+</div>
+
+</section>
+
+<div class="card">
+  <h2>📦 전체 백업 (금주 + 운동 + 체중 + 약 + 걱정)</h2>
   <div class="backup-last" id="backupLast"></div>
   <div class="io-row">
     <button class="secondary" type="button" id="allExportBtn">📤 전체 내보내기</button>

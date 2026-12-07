@@ -2181,6 +2181,288 @@
     if (document.visibilityState === "visible") renderMedAll();
   });
 
+  // ========== 걱정 노트 (2026-12-07) ==========
+  // 맡기기(30초) -> 걱정 시간에 검토 -> 며칠 뒤 결과 확인. 기록은 이 폰의 localStorage에만 있다.
+  var WORRY_KEY = "worryLog_v1";
+  var WORRY_TIME_KEY = "worryTime_v1";
+  var WORRY_CATS = ["일", "사람", "돈", "건강", "여행", "기타"];
+  var WORRY_VERDICTS = ["합리적", "부풀려짐", "극단적"];
+  var WORRY_OUTCOMES = [["no", "안 일어남"], ["part", "일부만"], ["yes", "일어남"]];
+  function loadWorries() {
+    try { var a = JSON.parse(localStorage.getItem(WORRY_KEY) || "[]"); return Array.isArray(a) ? a : []; }
+    catch (e) { return []; }
+  }
+  var worries = loadWorries();
+  var worryFilter = "new";
+  var worryOpenId = "";
+  var worryCat = "일";
+  function saveWorries() {
+    try { localStorage.setItem(WORRY_KEY, JSON.stringify(worries)); }
+    catch (e) { showToast("저장 실패 - 저장 공간을 확인해주세요"); }
+  }
+  function worryTime() {
+    try { return localStorage.getItem(WORRY_TIME_KEY) || "20:00"; } catch (e) { return "20:00"; }
+  }
+  // 적은 뒤 처음 돌아오는 걱정 시간 (걱정 시간이 지난 뒤에 적으면 다음 날)
+  function worryDue(w) {
+    var made = new Date(w.createdAt), p = worryTime().split(":");
+    var due = new Date(made);
+    due.setHours(Number(p[0]), Number(p[1]), 0, 0);
+    if (due <= made) due.setDate(due.getDate() + 1);
+    return due;
+  }
+  function worryDueLabel(w) {
+    var d = worryDue(w), today = todayStr();
+    var ds = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    return (ds === today ? "" : "내일 ") + worryTime();
+  }
+  function worryStage(w) { return w.outcome ? "done" : (w.reviewedAt ? "wait" : "new"); }
+
+  function wEl(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function wChips(options, current, onPick) {
+    var box = wEl("div", "seg wr-seg");
+    options.forEach(function (o) {
+      var v = Array.isArray(o) ? o[0] : o;
+      var b = wEl("button", v === current ? "active" : "", Array.isArray(o) ? o[1] : o);
+      b.type = "button";
+      b.addEventListener("click", function () { onPick(v); });
+      box.appendChild(b);
+    });
+    return box;
+  }
+  // 입력하는 즉시 저장 (저장 버튼 없음 - 쓰다가 앱을 닫아도 남게)
+  function wArea(w, key, label, hint) {
+    var f = wEl("div", "field");
+    f.appendChild(wEl("label", "", label));
+    var t = wEl("textarea");
+    t.rows = 2;
+    t.placeholder = hint || "";
+    t.value = w[key] || "";
+    t.addEventListener("input", function () { w[key] = t.value; saveWorries(); });
+    f.appendChild(t);
+    return f;
+  }
+
+  function worryPrompt(w) {
+    var lines = [
+      "인지행동치료 방식의 걱정 노트야. 이 걱정이 '합리적 / 부풀려짐 / 극단적' 중 뭔지 솔직하게 판정해줘.",
+      "무조건 안심시키지 말고, 이유와 내가 놓친 관점 하나, 실제로 일어날 때의 대처를 3줄 이내로 짧게 답해줘.",
+      "",
+      "걱정(" + w.cat + (w.trip ? " - " + w.trip : "") + "): " + w.text,
+      "불안 " + w.anxiety + "/10, 내가 보는 일어날 확률 " + w.prob + "%"
+    ];
+    [["근거", w.pro], ["아닌 근거", w.con], ["다른 관점", w.view], ["내 판정", w.verdict],
+     ["지금 할 수 있는 것", w.action], ["생기면 대처", w.plan]].forEach(function (p) {
+      if (p[1]) lines.push(p[0] + ": " + p[1]);
+    });
+    return lines.join("\n");
+  }
+  function askClaude(w) {
+    if (!w.verdict) { showToast("먼저 내 판정을 골라주세요"); return; }
+    var text = worryPrompt(w);
+    function copy() {
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(function () { showToast("복사했어요 - 클로드에 붙여넣어 주세요"); })
+        .catch(function () { window.prompt("아래 내용을 복사하세요", text); });
+    }
+    if (navigator.share) {
+      navigator.share({ text: text }).catch(function (e) { if (e && e.name !== "AbortError") copy(); });
+    } else copy();
+  }
+
+  function worryDetail(w) {
+    var box = wEl("div", "wr-detail");
+
+    box.appendChild(wEl("div", "wr-h", "① 따져보기"));
+    box.appendChild(wArea(w, "pro", "그렇게 생각하는 근거", "사실만. 느낌 말고"));
+    box.appendChild(wArea(w, "con", "그렇지 않을 근거", "전에 비슷했을 때는?"));
+    box.appendChild(wArea(w, "view", "다른 관점", "친구가 이 걱정을 하면 뭐라고 해줄까? 가장 현실적인 결말은?"));
+
+    box.appendChild(wEl("div", "wr-h", "② 내 판정"));
+    box.appendChild(wChips(WORRY_VERDICTS, w.verdict, function (v) {
+      w.verdict = v; saveWorries(); renderWorry();
+    }));
+
+    box.appendChild(wEl("div", "wr-h", "③ 지금 내가 할 수 있는 게 있나"));
+    box.appendChild(wChips([["yes", "있다"], ["no", "없다"]], w.can, function (v) {
+      w.can = v; saveWorries(); renderWorry();
+    }));
+    if (w.can === "yes") box.appendChild(wArea(w, "action", "할 일 딱 하나", "언제 무엇을"));
+    if (w.can === "no") box.appendChild(wEl("div", "wr-note", "할 수 있는 게 없으면 여기까지. 내려놓기."));
+    box.appendChild(wArea(w, "plan", "실제로 생기면 (3줄 이내)", "그때 첫 번째로 할 일"));
+
+    var ask = wEl("button", "secondary wr-wide", "💬 클로드에게 판정 묻기");
+    ask.type = "button";
+    ask.addEventListener("click", function () { askClaude(w); });
+    box.appendChild(ask);
+    box.appendChild(wArea(w, "ai", "클로드 의견 (답을 붙여넣기)", ""));
+
+    if (!w.reviewedAt) {
+      var done = wEl("button", "primary", "검토 끝 - 결과 기다리기");
+      done.type = "button";
+      done.addEventListener("click", function () {
+        w.reviewedAt = new Date().toISOString();
+        worryOpenId = "";
+        saveWorries(); renderWorry();
+        showToast("검토 끝. 이제 내려놔도 돼요");
+      });
+      box.appendChild(done);
+    }
+
+    box.appendChild(wEl("div", "wr-h", "④ 실제로는? (결과를 알게 됐을 때)"));
+    box.appendChild(wChips(WORRY_OUTCOMES, w.outcome, function (v) {
+      w.outcome = (w.outcome === v) ? "" : v;
+      w.outcomeDate = w.outcome ? todayStr() : "";
+      if (w.outcome === "no") w.coped = "";
+      if (w.outcome) worryFilter = "done"; else worryFilter = worryStage(w);
+      saveWorries(); renderWorry();
+    }));
+    if (w.outcome === "yes" || w.outcome === "part") {
+      box.appendChild(wChips([["ok", "감당됐다"], ["hard", "힘들었다"]], w.coped, function (v) {
+        w.coped = v; saveWorries(); renderWorry();
+      }));
+    }
+    if (w.outcome) box.appendChild(wArea(w, "memo", "남길 말", "다음에 비슷한 걱정이 오면"));
+
+    var del = wEl("button", "wr-del", "이 걱정 지우기");
+    del.type = "button";
+    del.addEventListener("click", function () {
+      if (!window.confirm("이 걱정 기록을 지울까요? 되돌릴 수 없어요.")) return;
+      worries = worries.filter(function (x) { return x.id !== w.id; });
+      worryOpenId = "";
+      saveWorries(); renderWorry();
+    });
+    box.appendChild(del);
+    return box;
+  }
+
+  function worryItem(w) {
+    var item = wEl("div", "wr-item");
+    var open = worryOpenId === w.id;
+    // 맡겨둔 걱정은 걱정 시간 전에는 내용을 가린다
+    var locked = !open && worryStage(w) === "new" && new Date() < worryDue(w);
+    var head = wEl("button", "wr-head");
+    head.type = "button";
+    var meta = w.date.slice(5).replace("-", "/") + " · " + w.cat + (w.trip ? " (" + w.trip + ")" : "") +
+      " · 불안 " + w.anxiety + " · 예상 " + w.prob + "%";
+    if (w.outcome) {
+      meta += " → " + WORRY_OUTCOMES.filter(function (o) { return o[0] === w.outcome; })[0][1];
+    }
+    head.appendChild(wEl("div", "wr-meta", meta));
+    head.appendChild(wEl("div", locked ? "wr-text locked" : "wr-text",
+      locked ? "🔒 " + worryDueLabel(w) + "까지 맡아둘게요" : w.text));
+    head.addEventListener("click", function () {
+      if (locked && !window.confirm("아직 걱정 시간 전이에요. 그래도 열어볼까요?")) return;
+      worryOpenId = open ? "" : w.id;
+      renderWorry();
+    });
+    item.appendChild(head);
+    if (open) item.appendChild(worryDetail(w));
+    return item;
+  }
+
+  function renderWorryStats() {
+    var done = worries.filter(function (w) { return w.outcome; });
+    var box = document.getElementById("worryStats");
+    box.textContent = "";
+    if (!done.length) {
+      box.appendChild(wEl("div", "empty-note", "결과를 확인한 걱정이 쌓이면 여기서 보여드려요"));
+      return;
+    }
+    function summary(list, title) {
+      var n = list.length;
+      var none = list.filter(function (w) { return w.outcome === "no"; }).length;
+      var expect = list.reduce(function (s, w) { return s + Number(w.prob); }, 0) / n;
+      var real = list.reduce(function (s, w) { return s + (w.outcome === "yes" ? 100 : w.outcome === "part" ? 50 : 0); }, 0) / n;
+      box.appendChild(wEl("div", "summary-title", title + " " + n + "건 중 " + none + "건은 안 일어남"));
+      var grid = wEl("div", "stat-grid wr-stats");
+      [[Math.round(expect) + "%", "걱정할 때 예상"], [Math.round(real) + "%", "실제 (일부=절반)"]].forEach(function (p) {
+        var t = wEl("div", "stat-tile");
+        t.appendChild(wEl("div", "v", p[0]));
+        t.appendChild(wEl("div", "k", p[1]));
+        grid.appendChild(t);
+      });
+      box.appendChild(grid);
+    }
+    summary(done, "전체");
+    var trip = done.filter(function (w) { return w.cat === "여행"; });
+    if (trip.length) summary(trip, "여행");
+    var happened = done.filter(function (w) { return w.coped; });
+    if (happened.length) {
+      var ok = happened.filter(function (w) { return w.coped === "ok"; }).length;
+      box.appendChild(wEl("div", "wr-note", "실제로 일어난 " + happened.length + "건 중 " + ok + "건은 감당해냈어요"));
+    }
+  }
+
+  function renderWorry() {
+    var catBox = document.getElementById("worryCats");
+    catBox.textContent = "";
+    catBox.appendChild(wChips(WORRY_CATS, worryCat, function (v) { worryCat = v; renderWorry(); }));
+    document.getElementById("worryTripField").style.display = worryCat === "여행" ? "" : "none";
+    document.getElementById("worryTime").value = worryTime();
+
+    var counts = { "new": 0, wait: 0, done: 0 };
+    worries.forEach(function (w) { counts[worryStage(w)]++; });
+    document.getElementById("worryDueBanner").classList.toggle("show",
+      worries.some(function (w) { return worryStage(w) === "new" && new Date() >= worryDue(w); }));
+
+    var filterBox = document.getElementById("worryFilter");
+    filterBox.textContent = "";
+    filterBox.appendChild(wChips([
+      ["new", "맡겨둠 " + counts["new"]], ["wait", "결과 대기 " + counts.wait], ["done", "끝남 " + counts.done]
+    ], worryFilter, function (v) { worryFilter = v; worryOpenId = ""; renderWorry(); }));
+
+    var list = document.getElementById("worryList");
+    list.textContent = "";
+    var items = worries.filter(function (w) { return worryStage(w) === worryFilter || w.id === worryOpenId; })
+      .sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
+    if (!items.length) list.appendChild(wEl("div", "empty-note", "비어 있어요"));
+    items.forEach(function (w) { list.appendChild(worryItem(w)); });
+    renderWorryStats();
+  }
+
+  (function () {
+    var anx = document.getElementById("worryAnx");
+    var prob = document.getElementById("worryProb");
+    function labels() {
+      document.getElementById("worryAnxVal").textContent = anx.value;
+      document.getElementById("worryProbVal").textContent = prob.value + "%";
+    }
+    anx.addEventListener("input", labels);
+    prob.addEventListener("input", labels);
+    labels();
+    document.getElementById("worryAddBtn").addEventListener("click", function () {
+      var ta = document.getElementById("worryText");
+      var text = ta.value.trim();
+      if (!text) { showToast("걱정을 한 줄 적어주세요"); return; }
+      worries.push({
+        id: uid(), date: todayStr(), createdAt: new Date().toISOString(), text: text, cat: worryCat,
+        trip: worryCat === "여행" ? document.getElementById("worryTrip").value.trim() : "",
+        anxiety: Number(anx.value), prob: Number(prob.value)
+      });
+      saveWorries();
+      ta.value = "";
+      anx.value = 5; prob.value = 50; labels();
+      worryFilter = "new"; worryOpenId = "";
+      renderWorry();
+      showToast("💭 맡았어요. " + worryDueLabel(worries[worries.length - 1]) + "까지는 생각 안 해도 돼요");
+    });
+    document.getElementById("worryTime").addEventListener("change", function (e) {
+      if (!e.target.value) return;
+      try { localStorage.setItem(WORRY_TIME_KEY, e.target.value); } catch (err) {}
+      renderWorry();
+    });
+  })();
+  // 다시 열면 잠금/배너 갱신 (펼쳐서 쓰는 중에는 건드리지 않음)
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && !worryOpenId) renderWorry();
+  });
+
   // ========== 전체 백업 (세 탭을 한 파일로) ==========
   var LAST_BACKUP_KEY = "lastFullBackupAt_v1";
   var BACKUP_REMIND_DAYS = 7;
@@ -2225,7 +2507,9 @@
       drink: log,
       exercise: { goal: loadExGoal(), goalHist: loadGoalHist(), targetHist: loadTargetHist(), rest: exRest, log: exLog },
       weight: wtLog,
-      med: medLog
+      med: medLog,
+      worry: worries,
+      worryTime: worryTime()
     };
     var blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     var url = URL.createObjectURL(blob);
@@ -2277,10 +2561,16 @@
           medLog = Object.values(medByDate);
           saveMedLog(medLog);
         }
+        if (Array.isArray(d.worry)) {
+          worries = mergeById(worries, d.worry);
+          saveWorries();
+        }
+        if (d.worryTime) { try { localStorage.setItem(WORRY_TIME_KEY, d.worryTime); } catch (e4) {} }
         renderAll();
         renderExAll();
         renderWtAll();
         renderMedAll();
+        renderWorry();
         showToast("전체 백업을 가져왔습니다");
       } catch (err) {
         alert("가져오기 실패: " + err.message);
@@ -2295,7 +2585,7 @@
   // ---------- 탭 전환 ----------
   var tabButtons = document.querySelectorAll(".tab-btn");
   var tabPanels = document.querySelectorAll(".tab-panel");
-  var VALID_TABS = ["drink", "exercise", "weight", "med"];
+  var VALID_TABS = ["drink", "exercise", "weight", "med", "worry"];
   function switchTab(tab) {
     tabButtons.forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); });
     tabPanels.forEach(function (p) { p.classList.toggle("active", p.id === "tab-" + tab); });
@@ -2311,6 +2601,7 @@
   renderExAll();
   renderWtAll();
   renderMedAll();
+  renderWorry();
 
   var savedTab = "drink";
   try {
