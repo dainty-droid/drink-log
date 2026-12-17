@@ -85,6 +85,19 @@ function medTakenToday() {
 self.addEventListener("push", function (event) {
   var data = {};
   try { data = event.data ? event.data.json() : {}; } catch (e) {}
+  // 2026-12-17: 약이 아닌 일회성 알림(피아노 레슨 등). 약 복용 여부와 상관없이 항상 띄우고 '먹었어' 버튼은 없다.
+  if (data.kind === "piano") {
+    event.waitUntil(self.registration.showNotification(data.title || "🎹 피아노 레슨", {
+      body: data.body || "",
+      tag: data.tag || "piano",
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [300, 150, 300],
+      icon: "./icon-192.png",
+      badge: "./icon-192.png"
+    }));
+    return;
+  }
   event.waitUntil(medTakenToday().then(function (taken) {
     if (taken) {
       // 크롬은 푸시를 받으면 알림을 꼭 띄워야 해서, 조용히 띄우고 바로 닫는다
